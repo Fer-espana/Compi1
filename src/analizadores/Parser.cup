@@ -1,0 +1,366 @@
+/* ============================
+ * Parser.cup — Analizadores (sin $n)
+ * ============================ */
+package Analizadores;
+
+import java_cup.runtime.*;
+import java.util.*;
+import Clases.Automata;
+import Clases.AFD;
+import Clases.AP;
+
+/* ===== Código del parser ===== */
+parser code {:
+    /* Registro en memoria de autómatas */
+    Map<String, Automata> mapaAutomatas = new HashMap<>();
+
+    /* Buffers AFD */
+    private ArrayList<String> afd_estados = null;
+    private ArrayList<String> afd_alfabeto = null;
+    private String            afd_inicial  = null;
+    private ArrayList<String> afd_acepta   = null;
+    private Clases.AFD        afd_actual   = null;
+
+    /* Buffers AP */
+    private ArrayList<String> ap_estados = null;
+    private ArrayList<String> ap_alfabeto = null;
+    private ArrayList<String> ap_pila = null;
+    private String            ap_inicial  = null;
+    private ArrayList<String> ap_acepta   = null;
+    private Clases.AP         ap_actual   = null;
+
+    /* Helpers */
+    private static List<String> splitCSV(String s){
+        List<String> r = new ArrayList<>();
+        if (s == null) return r;
+        for (String p : s.split(",")) {
+            String q = p.trim();
+            if (!q.isEmpty()) r.add(q);
+        }
+        return r;
+    }
+    private static String unquote(String s){
+        if (s == null) return null;
+        return (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\""))
+                ? s.substring(1, s.length() - 1) : s;
+    }
+:};  /* ¡IMPORTANTE: cerrar con ; */
+
+/* ===== Terminales ===== */
+terminal String ID, CADENA, CHAR;
+terminal PR_N, PR_T, PR_I, PR_A, PR_P, PR_TRANSI;
+terminal LLAV_IZQ, LLAV_DER, PAREN_IZQ, PAREN_DER;
+terminal PT_COMA, COMA, IGUAL, FLECHA, VERTICAL, DOS_PUNTOS;
+terminal LT_AFD, END_AFD, LT_AP, END_AP, PR_NOMBRE, MAYOR, PR_VER_AUT, PR_DESC, DOLAR;
+
+/* ===== No terminales ===== */
+non terminal ini, entradas, instru;
+
+/* Bloques */
+non terminal def_afd, def_ap;
+
+/* AFD — definiciones */
+non terminal def_estados, def_alfa, def_inicial, def_acepta, def_transiciones;
+non terminal ArrayList<String> list_estados;
+non terminal ArrayList<String> list_char;
+
+/* Transiciones AFD */
+non terminal Object list_transiciones;            /* efectos laterales */
+non terminal transicion;
+non terminal ArrayList<String[]> list_produc;     /* cada prod [simbolo, destino] */
+non terminal String[] produc;
+
+/* AP — P */
+non terminal ArrayList<String> list_pila;
+
+/* Transiciones AP */
+non terminal def_trans_ap;
+non terminal Object list_trans_ap;                /* efectos laterales */
+non terminal trans_ap;
+non terminal ArrayList<String[]> list_produc_ap;  /* cada prod [a,pop,dest,push] */
+non terminal String[] produc_ap;
+
+/* Símbolos auxiliares (AP) */
+non terminal String simbolo_in, simbolo_pila;
+
+/* ===== Precedencias (opcional) ===== */
+precedence left COMA;
+
+/* ===== Inicio ===== */
+start with ini;
+
+ini ::= entradas
+;
+
+entradas ::= entradas instru
+           | instru
+;
+
+/* ===== Instrucciones ===== */
+instru ::= def_afd
+         | def_ap
+         | PR_VER_AUT PAREN_IZQ PAREN_DER PT_COMA
+            {:
+               for (Automata a : mapaAutomatas.values()) {
+                   System.out.println(a.getNombre() + "\t" + a.tipo());
+               }
+            :}
+         | PR_DESC PAREN_IZQ ID:nombreid PAREN_DER PT_COMA
+            {:
+               Automata a = mapaAutomatas.get(nombreid);
+               if (a instanceof Clases.AFD afd){
+                   System.out.println("Nombre: " + afd.getNombre());
+                   System.out.println("Tipo: " + afd.tipo());
+                   System.out.println("Estados: " + String.join(", ", afd.getEstados()));
+                   System.out.println("Alfabeto: " + String.join(", ", afd.getAlfabeto()));
+                   System.out.println("Estado Inicial: " + afd.getEstadoInicial());
+                   System.out.println("Estados de Aceptación: " + String.join(", ", afd.getAceptacion()));
+               } else if (a instanceof Clases.AP ap){
+                   System.out.println("Nombre: " + ap.getNombre());
+                   System.out.println("Tipo: " + ap.tipo());
+                   System.out.println("Estados: " + String.join(", ", ap.getEstados()));
+                   System.out.println("Alfabeto: " + String.join(", ", ap.getAlfabeto()));
+                   System.out.println("Pila: " + String.join(", ", ap.getPilaSimbolos()));
+                   System.out.println("Estado Inicial: " + ap.getEstadoInicial());
+                   System.out.println("Estados de Aceptación: " + String.join(", ", ap.getAceptacion()));
+               }
+            :}
+         | ID:nom PAREN_IZQ CADENA:cad PAREN_DER PT_COMA
+            {:
+               String nombre = nom;
+               String cadena = unquote(cad);
+               Automata a = mapaAutomatas.get(nombre);
+               if (a instanceof Clases.AFD afd){
+                   var r = afd.validarCadena(cadena);
+                   System.out.println(afd.getNombre()+"  "+cadena+"  "+(r.valido()?"Cadena Válida":"Cadena Inválida"));
+               } else if (a instanceof Clases.AP ap){
+                   var r = ap.validarCadena(cadena);
+                   System.out.println(ap.getNombre()+"  "+cadena+"  "+(r.valido()?"Cadena Válida":"Cadena Inválida"));
+               }
+            :}
+;
+
+/* =======================================================
+ * AFD
+ * ======================================================= */
+def_afd ::=
+  LT_AFD PR_NOMBRE IGUAL CADENA:nomcad MAYOR
+    {:
+       String nombre = unquote(nomcad);
+       afd_actual = new Clases.AFD(nombre);
+       afd_estados = null; afd_alfabeto = null; afd_inicial = null; afd_acepta = null;
+    :}
+    def_estados
+    def_alfa
+    def_inicial
+    def_acepta
+    def_transiciones
+  END_AFD
+    {:
+       afd_actual.addEstados(afd_estados);
+       afd_actual.addAlfabeto(afd_alfabeto);
+       afd_actual.setEstadoInicial(afd_inicial);
+       afd_actual.addAceptacion(afd_acepta);
+       afd_actual.validarBienFormado();
+       mapaAutomatas.put(afd_actual.getNombre(), afd_actual);
+       afd_actual = null; afd_estados = null; afd_alfabeto = null; afd_inicial = null; afd_acepta = null;
+    :}
+;
+
+/* N, T, I, A */
+def_estados ::= PR_N IGUAL LLAV_IZQ list_estados:lst LLAV_DER PT_COMA
+              {:
+                 afd_estados = lst;
+              :}
+;
+
+list_estados ::= list_estados:list COMA ID:b
+               {:
+                  ArrayList<String> L = (ArrayList<String>) list;
+                  L.add(b.trim()); RESULT = L;
+               :}
+               | ID:a
+               {:
+                  ArrayList<String> L = new ArrayList<>();
+                  L.add(a.trim()); RESULT = L;
+               :}
+;
+
+def_alfa ::= PR_T IGUAL LLAV_IZQ list_char:lst LLAV_DER PT_COMA
+           {:
+              afd_alfabeto = lst;
+           :}
+;
+
+list_char ::= list_char:list COMA CHAR:b
+            {:
+               ArrayList<String> L = (ArrayList<String>) list;
+               L.add(b.trim()); RESULT = L;
+            :}
+            | CHAR:a
+            {:
+               ArrayList<String> L = new ArrayList<>();
+               L.add(a.trim()); RESULT = L;
+            :}
+;
+
+def_inicial ::= PR_I IGUAL LLAV_IZQ ID:e LLAV_DER PT_COMA
+              {:
+                 afd_inicial = e.trim();
+              :}
+;
+
+def_acepta ::= PR_A IGUAL LLAV_IZQ list_estados:lst LLAV_DER PT_COMA
+             {:
+                afd_acepta = lst;
+             :}
+;
+
+/* Transiciones AFD: q -> a, r | b, s ; */
+def_transiciones ::= PR_TRANSI DOS_PUNTOS list_transiciones
+                   {:
+                      /* efectos ya aplicados al recorrer list_transiciones */
+                   :}
+;
+
+list_transiciones ::= list_transiciones transicion
+                    | transicion
+;
+
+transicion ::= ID:origen FLECHA list_produc:lp PT_COMA
+             {:
+                for (String[] par : lp){
+                    String simbolo = par[0];
+                    String destino = par[1];
+                    afd_actual.addTransicion(origen.trim(), simbolo, destino.trim());
+                }
+             :}
+;
+
+list_produc ::= list_produc:lst VERTICAL produc:p
+              {:
+                 ArrayList<String[]> L = (ArrayList<String[]>) lst;
+                 L.add(p); RESULT = L;
+              :}
+             | produc:p
+              {:
+                 ArrayList<String[]> L = new ArrayList<>();
+                 L.add(p); RESULT = L;
+              :}
+;
+
+produc ::= CHAR:c COMA ID:e
+         {:
+            RESULT = new String[]{ c.trim(), e.trim() };
+         :}
+;
+
+/* =======================================================
+ * AP
+ * ======================================================= */
+def_ap ::=
+  LT_AP PR_NOMBRE IGUAL CADENA:nomcad MAYOR
+    {:
+       String nombre = unquote(nomcad);
+       ap_actual = new Clases.AP(nombre);
+       ap_estados = null; ap_alfabeto = null; ap_pila = null; ap_inicial = null; ap_acepta = null;
+    :}
+    /* N */
+    PR_N IGUAL LLAV_IZQ list_estados:n LLAV_DER PT_COMA     {: ap_estados = n; :}
+    /* T */
+    PR_T IGUAL LLAV_IZQ list_char:t   LLAV_DER PT_COMA      {: ap_alfabeto = t; :}
+    /* P */
+    PR_P IGUAL LLAV_IZQ list_pila:p   LLAV_DER PT_COMA      {: ap_pila = p; :}
+    /* I */
+    PR_I IGUAL LLAV_IZQ ID:i          LLAV_DER PT_COMA      {: ap_inicial = i.trim(); :}
+    /* A */
+    PR_A IGUAL LLAV_IZQ list_estados:a LLAV_DER PT_COMA     {: ap_acepta = a; :}
+    /* Transiciones */
+    def_trans_ap
+  END_AP
+    {:
+       ap_actual.addEstados(ap_estados);
+       ap_actual.addAlfabeto(ap_alfabeto);
+       ap_actual.addPilaSimbolos(ap_pila);
+       ap_actual.setEstadoInicial(ap_inicial);
+       ap_actual.addAceptacion(ap_acepta);
+       ap_actual.validarBienFormado();
+       mapaAutomatas.put(ap_actual.getNombre(), ap_actual);
+       ap_actual = null; ap_estados = null; ap_alfabeto = null; ap_pila = null; ap_inicial = null; ap_acepta = null;
+    :}
+;
+
+/* Lista P (símbolos de pila) */
+list_pila ::= list_pila:list COMA CHAR:b
+            {:
+               ArrayList<String> L = (ArrayList<String>) list;
+               L.add(b.trim()); RESULT = L;
+            :}
+            | CHAR:a
+            {:
+               ArrayList<String> L = new ArrayList<>();
+               L.add(a.trim()); RESULT = L;
+            :}
+;
+
+/* Transiciones AP (con pipes por renglón):
+   ORIGEN (a|$) -> (pop|$), DEST : (push|$) | ... ;
+*/
+def_trans_ap ::= PR_TRANSI DOS_PUNTOS list_trans_ap
+               {:
+                  /* efectos ya aplicados */
+               :}
+;
+
+list_trans_ap ::= list_trans_ap trans_ap
+                | trans_ap
+;
+
+trans_ap ::= ID:origen list_produc_ap:lp PT_COMA
+           {:
+              for (String[] q : lp){
+                 String a    = q[0];
+                 String pop  = q[1];
+                 String dest = q[2];
+                 String push = q[3];
+                 ap_actual.addTransicion(origen.trim(), a, pop, dest.trim(), push);
+              }
+           :}
+;
+
+/* Producciones AP separadas por '|' */
+list_produc_ap ::= list_produc_ap:lst VERTICAL produc_ap:p
+                 {:
+                    ArrayList<String[]> L = (ArrayList<String[]>) lst;
+                    L.add(p); RESULT = L;
+                 :}
+                 | produc_ap:p
+                 {:
+                    ArrayList<String[]> L = new ArrayList<>();
+                    L.add(p); RESULT = L;
+                 :}
+;
+
+/* (a|$) -> (pop|$), DEST : (push|$) */
+produc_ap ::=
+    PAREN_IZQ simbolo_in:a PAREN_DER FLECHA
+    PAREN_IZQ simbolo_pila:pop PAREN_DER
+    COMA ID:dest
+    DOS_PUNTOS
+    PAREN_IZQ simbolo_pila:push PAREN_DER
+  {:
+     RESULT = new String[]{ a, pop, dest.trim(), push };
+  :}
+;
+
+/* Utilidades de símbolo (AP) */
+simbolo_in ::= ID:val       {: RESULT = val; :}
+             | CHAR:ch      {: RESULT = ch;  :}
+             | DOLAR        {: RESULT = "$"; :}
+;
+
+simbolo_pila ::= ID:val     {: RESULT = val; :}
+               | CHAR:ch    {: RESULT = ch;  :}
+               | DOLAR      {: RESULT = "$"; :}
+;
+
